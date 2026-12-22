@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CADNAPS — Neural Airfoil Synthesizer &amp; LBM Wind Tunnel</title>
+  <meta
+    name="description"
+    content="Unified inverse airfoil profile synthesizer (TensorFlow.js + Thin Airfoil Theory) and real-time D2Q9 Lattice Boltzmann CFD wind tunnel."
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700;900&family=Roboto+Mono:wght@400;500;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <!-- Header -->
+  <header class="title-container">
+    <div class="title-row">
+      <div>
+        <h1 class="main-heading">CADNAPS</h1>
+        <div class="sub-heading">Neural Airfoil Synthesizer &amp; Real-Time LBM Wind Tunnel</div>
+      </div>
+      <div class="header-badges">
+        <span id="naca-name" class="badge badge-interactive">NACA 2412</span>
+        <span id="model-status" class="badge">Initializing AI...</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Unified Dashboard -->
+  <main class="dashboard-grid">
+    <!-- Left Column: Live Visualizations -->
+    <section class="main-column">
+      <!-- CFD Wind Tunnel Card -->
+      <div class="card">
+        <div class="card-title">
+          <span>Wind Tunnel Visualizer (LBM D2Q9)</span>
+          <span class="badge badge-interactive">Drag to Inject Ink</span>
+        </div>
+
+        <div class="canvas-container" id="canvas-wrapper">
+          <canvas id="simCanvas"></canvas>
+          <div class="canvas-overlay-indicator" id="tunnel-indicator">
+            LATTICE BOLTZMANN SOLVER &bull; NACA 2412 &bull; +4&deg;
+          </div>
+        </div>
+
+        <div class="control-actions">
+          <button id="btn-play-pause" class="shimmer-btn">Pause</button>
+          <button id="btn-step" class="shimmer-btn">Step</button>
+          <button id="btn-sync-aoa" class="shimmer-btn" title="Set Wind Tunnel AoA to the surrogate design condition (4°)">
+            Sync AoA &rarr; 4&deg;
+          </button>
+          <button id="btn-reset-particles" class="shimmer-btn">Clear Ink</button>
+          <button id="btn-reset" class="shimmer-btn btn-danger">Reset Flow</button>
+        </div>
+      </div>
+
+      <!-- Paired Plots Row: Live Cp + Synthesized Section View -->
+      <div class="sub-visuals-grid">
+        <div class="card">
+          <div class="card-title">
+            <span>Pressure Distribution</span>
+            <span class="badge">-Cp vs x/c</span>
+          </div>
+          <div class="plot-container">
+            <canvas id="cpCanvas"></canvas>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Section Geometry</span>
+            <span class="badge" id="section-mode-badge">AI Inverse</span>
+          </div>
+          <div class="plot-container">
+            <canvas id="airfoil-canvas"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Column: Closed-Loop Telemetry & Controls -->
+    <aside class="sidebar-column">
+      <!-- Closed-Loop Telemetry -->
+      <div class="card">
+        <div class="card-title">
+          <span>Closed-Loop Telemetry</span>
+          <span id="val-fps" class="mono-tag">-- FPS</span>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-box" id="lift-box">
+            <div class="stat-label">Simulated C<sub>l</sub> (LBM)</div>
+            <div class="stat-value" id="val-cl">0.000</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">Theory C<sub>l</sub> (TAT @ <span id="lbl-tat-aoa">4&deg;</span>)</div>
+            <div class="stat-value" id="val-cl-tat">0.000</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">Reynolds (Re)</div>
+            <div class="stat-value" id="val-re">150</div>
+          </div>
+          <div class="stat-box" id="stall-box">
+            <div class="stat-label">Flow State</div>
+            <div class="stat-value stat-value-sm" id="val-stall">Normal</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Airfoil Synthesizer Card (NAPS) -->
+      <div class="card">
+        <div class="card-title">
+          <span>Airfoil Synthesizer</span>
+          <div class="segmented-toggle" role="tablist" aria-label="Geometry mode">
+            <button id="mode-ai" class="seg-btn active" type="button" role="tab" aria-selected="true">AI</button>
+            <button id="mode-manual" class="seg-btn" type="button" role="tab" aria-selected="false">Manual</button>
+          </div>
+        </div>
+
+        <!-- AI Inverse Design Controls -->
+        <div id="panel-ai-controls">
+          <div class="form-group">
+            <div class="label-row">
+              <span>Target C<sub>l</sub> (at 4&deg; TAT)</span>
+              <span id="cl-value" class="label-val">0.80</span>
+            </div>
+            <input id="cl-slider" type="range" min="0.44" max="1.65" step="0.01" value="0.80" />
+          </div>
+        </div>
+
+        <!-- Manual NACA 4-Digit Controls -->
+        <div id="panel-manual-controls" class="hidden">
+          <div class="form-group">
+            <div class="label-row">
+              <span>Max Camber (m)</span>
+              <span id="m-slider-val" class="label-val">0.020</span>
+            </div>
+            <input id="m-slider" type="range" min="0" max="0.06" step="0.002" value="0.02" />
+          </div>
+          <div class="form-group">
+            <div class="label-row">
+              <span>Camber Position (p)</span>
+              <span id="p-slider-val" class="label-val">0.40</span>
+            </div>
+            <input id="p-slider" type="range" min="0.2" max="0.6" step="0.05" value="0.4" />
+          </div>
+        </div>
+
+        <!-- Shared Thickness Slider -->
+        <div class="form-group">
+          <div class="label-row">
+            <span>Thickness (t)</span>
+            <span id="t-value" class="label-val">0.12</span>
+          </div>
+          <input id="t-slider" type="range" min="0.05" max="0.18" step="0.01" value="0.12" />
+        </div>
+
+        <!-- Quick Presets -->
+        <div class="preset-row">
+          <span class="preset-label">Presets:</span>
+          <button type="button" class="btn-chip" data-m="0" data-p="0" data-t="0.12">0012</button>
+          <button type="button" class="btn-chip" data-m="0.02" data-p="0.4" data-t="0.12">2412</button>
+          <button type="button" class="btn-chip" data-m="0.04" data-p="0.4" data-t="0.15">4415</button>
+          <button type="button" class="btn-chip" data-m="0.06" data-p="0.4" data-t="0.12">6412</button>
+        </div>
+
+        <!-- Synthesized Parameters Readout -->
+        <div class="stats-grid stats-grid-3">
+          <div class="stat-box stat-box-compact">
+            <div class="stat-label">Camber (m)</div>
+            <div id="param-m" class="stat-value stat-value-sm">0.0200</div>
+          </div>
+          <div class="stat-box stat-box-compact">
+            <div class="stat-label">Pos (p)</div>
+            <div id="param-p" class="stat-value stat-value-sm">0.4000</div>
+          </div>
+          <div class="stat-box stat-box-compact">
+            <div class="stat-label">Thick (t)</div>
+            <div id="param-t" class="stat-value stat-value-sm">0.1200</div>
+          </div>
+        </div>
+
+        <!-- Loss Chart -->
+        <div class="mini-label">Surrogate Training Loss (MSE)</div>
+        <div class="loss-container">
+          <canvas id="loss-canvas"></canvas>
+        </div>
+
+        <div class="control-actions">
+          <button id="train-btn" class="shimmer-btn">Retrain AI</button>
+          <button id="export-btn" class="shimmer-btn btn-accent">Export .DAT</button>
+        </div>
+      </div>
+
+      <!-- Wind Tunnel Controls Card (CADES) -->
+      <div class="card">
+        <div class="card-title">Wind Tunnel Settings</div>
+
+        <div class="form-group">
+          <div class="label-row">
+            <span>Angle of Attack (AoA)</span>
+            <span class="label-val" id="lbl-aoa">+4&deg;</span>
+          </div>
+          <input type="range" id="slide-aoa" min="-20" max="20" value="4" step="1" />
+        </div>
+
+        <div class="two-col-controls">
+          <div class="form-group">
+            <div class="label-row">
+              <span>Reynolds</span>
+              <span class="label-val" id="lbl-re">150</span>
+            </div>
+            <input type="range" id="slide-re" min="50" max="800" value="150" step="10" />
+          </div>
+
+          <div class="form-group">
+            <div class="label-row">
+              <span>Velocity (u<sub>0</sub>)</span>
+              <span class="label-val" id="lbl-u0">0.050</span>
+            </div>
+            <input type="range" id="slide-u0" min="0.01" max="0.08" value="0.05" step="0.005" />
+          </div>
+        </div>
+
+        <div class="two-col-controls">
+          <div class="form-group">
+            <div class="label-row"><span>Field</span></div>
+            <select id="select-bg-field">
+              <option value="velocity" selected>Velocity</option>
+              <option value="pressure">Pressure</option>
+              <option value="vorticity">Vorticity</option>
+              <option value="none">Clean</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <div class="label-row"><span>Overlay</span></div>
+            <select id="select-overlay">
+              <option value="particles" selected>Particles</option>
+              <option value="streamlines">Streamlines</option>
+              <option value="none">None</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="two-col-controls">
+          <div class="form-group">
+            <div class="label-row"><span>Canvas Theme</span></div>
+            <select id="select-theme">
+              <option value="light" selected>Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </div>
+
+          <div class="form-group" id="group-particles">
+            <div class="label-row">
+              <span>Particles</span>
+              <span class="label-val" id="lbl-particles">1200</span>
+            </div>
+            <input type="range" id="slide-particles" min="200" max="2500" value="1200" step="100" />
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Engineering Notice -->
+  <section class="banner">
+    <div class="banner-title">Unified Physics &amp; Surrogate Pipeline</div>
+    <div class="banner-content">
+      Every change in the <strong>NAPS</strong> neural synthesizer (<code>1 &rarr; 32 &rarr; 32 &rarr; 2</code> MLP trained in-browser via TensorFlow.js on Thin Airfoil Theory at &alpha; = 4&deg;) immediately updates the exact closed-trailing-edge NACA 4-digit geometry (<code>-0.1036x&#8308;</code>) inside the <strong>CADES</strong> D2Q9 Lattice Boltzmann solver (150&times;75 lattice, Smagorinsky SGS turbulence, Zou-He inlet, quarter-chord pivot). Surface normals are evaluated dynamically along the cambered upper and lower profiles for <code>C<sub>l</sub></code> and <code>C<sub>p</sub></code> integration. Note that inviscid Thin Airfoil Theory and low-Reynolds lattice CFD will naturally diverge — especially near stall (|AoA| &ge; 12&deg;).
+    </div>
+  </section>
+
+  <footer>
+    CADNAPS &mdash; Unified NAPS + CADES Engine &bull; Runs 100% client-side with zero backend.
+  </footer>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
